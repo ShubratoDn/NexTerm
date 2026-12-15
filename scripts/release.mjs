@@ -30,7 +30,7 @@ npm(['run', 'package']);
 // Pick the packager's output by its exact name: release/ also holds other things (for example release/linux).
 const folder = { name: `NexTerm-${process.platform}-${process.arch}` };
 const exe = process.platform === 'win32' ? 'NexTerm.exe' : process.platform === 'darwin' ? 'NexTerm.app' : 'NexTerm';
-if (!existsSync(join('release', folder.name, exe))) throw new Error(`release/${folder.name}/${exe} was not produced`);
+if (!existsSync(join(process.env.NEXTERM_OUT || 'release', folder.name, exe))) throw new Error(`release/${folder.name}/${exe} was not produced`);
 
 console.log(`\n== zip ${zipName} ==`);
 if (existsSync(zipPath)) rmSync(zipPath);
@@ -40,7 +40,7 @@ if (process.platform === 'win32') {
   // (ZipFile.CreateFromDirectory on Windows PowerShell 5.1 writes backslashes, which other tools mis-extract).
   const ps =
     `Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem; ` +
-    `$src='${join(process.cwd(), 'release', folder.name)}'; $zip='${join(process.cwd(), zipPath)}'; $base=Split-Path $src -Parent; ` +
+    `$src='${join(process.cwd(), process.env.NEXTERM_OUT || 'release', folder.name)}'; $zip='${join(process.cwd(), zipPath)}'; $base=Split-Path $src -Parent; ` +
     `$fs=[IO.File]::Open($zip,'Create'); $a=New-Object IO.Compression.ZipArchive($fs,[IO.Compression.ZipArchiveMode]::Create); ` +
     `Get-ChildItem -LiteralPath $src -Recurse -File | ForEach-Object { $rel=$_.FullName.Substring($base.Length+1).Replace('\\','/'); ` +
     `[void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($a,$_.FullName,$rel,[IO.Compression.CompressionLevel]::Fastest) }; ` +

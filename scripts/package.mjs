@@ -10,7 +10,7 @@ const iconFile = platform === 'win32' ? 'assets/icon.ico' : platform === 'darwin
 const out = await packager({
   dir: '.',
   name: 'NexTerm',
-  out: 'release',
+  out: process.env.NEXTERM_OUT || 'release',
   overwrite: true,
   prune: true,
   // Native add-ons (node-pty, serialport) are loaded from disk, so the app is not packed into an asar archive.

@@ -6,6 +6,8 @@ export interface UiPrefs {
   sidebarWidth: number;
   sidebarOpen: boolean;
   sftpWidth: number;
+  sftpColModified: number;
+  sftpColSize: number;
   filesOpen: boolean;
   showHidden: boolean;
   collapsedFolders: string[];
@@ -17,6 +19,8 @@ const DEFAULTS: UiPrefs = {
   sidebarWidth: 280,
   sidebarOpen: true,
   sftpWidth: 340,
+  sftpColModified: 156,
+  sftpColSize: 76,
   filesOpen: true,
   showHidden: true,
   collapsedFolders: [],

@@ -63,7 +63,8 @@ Working across servers, network gear and your own machine usually means a termin
 
 **Interface**
 - Command palette (`Ctrl+Shift+P`) for sessions, tabs and actions
-- Light, dark or system theme; bundled Inter and JetBrains Mono fonts so it looks the same everywhere
+- **20 colour themes** (Dracula, Nord, Tokyo Night, Gruvbox, Solarized, Catppuccin, One Dark, GitHub, Rosé Pine, High Contrast and more, light and dark) that restyle the whole window and the terminal, plus seven **accent colours** and a "System" mode that follows Windows; switch from Settings or the command palette
+- **Colourful file and folder icons** in the file browser: special folders (`.git`, `src`, `logs`, `.ssh`, `node_modules`, `docs`, `backups`...) and file types (code, config, scripts, archives, images, keys, Dockerfile...) each get their own icon and colour; bundled Inter and JetBrains Mono fonts so it looks the same everywhere
 - Resizable sidebar and file browser, remembered between launches
 
 ## Screenshots
@@ -113,9 +114,9 @@ Pick one from the [Releases page](https://github.com/ShubratoDn/NexTerm/releases
 
 | File | For |
 |---|---|
-| `NexTerm-v0.6.0-win-x64-setup.exe` | Most people. A normal setup program: installs for your account (no administrator rights), lets you choose the folder, adds Start Menu and Desktop shortcuts and an entry in *Apps & features* for uninstalling. |
-| `NexTerm-v0.6.0-win-x64.msi` | IT administrators. Installs for all users, for Group Policy, Intune or SCCM deployment. |
-| `NexTerm-v0.6.0-win-x64.zip` | Portable. Extract anywhere and run `NexTerm.exe`; nothing is installed. |
+| `NexTerm-v1.0.0-win-x64-setup.exe` | Most people. A normal setup program: installs for your account (no administrator rights), lets you choose the folder, adds Start Menu and Desktop shortcuts and an entry in *Apps & features* for uninstalling. |
+| `NexTerm-v1.0.0-win-x64.msi` | IT administrators. Installs for all users, for Group Policy, Intune or SCCM deployment. |
+| `NexTerm-v1.0.0-win-x64.zip` | Portable. Extract anywhere and run `NexTerm.exe`; nothing is installed. |
 
 The **setup program updates itself**: when a new version is published, NexTerm downloads it in the background and shows *Update ready* in the status bar (Settings → About has the controls). The portable zip and the MSI do not update themselves; download the new file instead. Your sessions and settings live in `%APPDATA%\NexTerm` and are kept when you update or uninstall. The builds are not code-signed, so Windows SmartScreen may show *Windows protected your PC*; choose **More info, then Run anyway**. You can verify a download against `SHA256SUMS.txt` on the release page.
 
@@ -124,15 +125,15 @@ The **setup program updates itself**: when a new version is published, NexTerm d
 **Debian, Ubuntu, Linux Mint and similar:** install the `.deb`. It adds NexTerm to the application menu and sets up the sandbox helper correctly.
 
 ```bash
-sudo apt install ./NexTerm-v0.6.0-linux-x64.deb
+sudo apt install ./NexTerm-v1.0.0-linux-x64.deb
 nexterm
 ```
 
 **Any other distribution:** use the portable archive.
 
 ```bash
-tar -xzf NexTerm-v0.6.0-linux-x64.tar.gz
-cd NexTerm-v0.6.0-linux-x64
+tar -xzf NexTerm-v1.0.0-linux-x64.tar.gz
+cd NexTerm-v1.0.0-linux-x64
 ./nexterm
 ```
 

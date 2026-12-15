@@ -66,6 +66,46 @@ import Activity from 'lucide-static/icons/activity.svg';
 import ArrowDown from 'lucide-static/icons/arrow-down.svg';
 import Network from 'lucide-static/icons/network.svg';
 import Gauge from 'lucide-static/icons/gauge.svg';
+import FileJson from 'lucide-static/icons/file-json.svg';
+import FileSpreadsheet from 'lucide-static/icons/file-spreadsheet.svg';
+import FileAudio from 'lucide-static/icons/file-audio.svg';
+import FileVideo from 'lucide-static/icons/file-video.svg';
+import FileTerminal from 'lucide-static/icons/file-terminal.svg';
+import FileCog from 'lucide-static/icons/file-cog.svg';
+import FileLock from 'lucide-static/icons/file-lock.svg';
+import FileKey from 'lucide-static/icons/file-key.svg';
+import FileDiff from 'lucide-static/icons/file-diff.svg';
+import FileType from 'lucide-static/icons/file-type.svg';
+import FileDigit from 'lucide-static/icons/file-digit.svg';
+import FileBadge from 'lucide-static/icons/file-badge.svg';
+import FileClock from 'lucide-static/icons/file-clock.svg';
+import Package from 'lucide-static/icons/package.svg';
+import Container from 'lucide-static/icons/container.svg';
+import BookOpen from 'lucide-static/icons/book-open.svg';
+import Database from 'lucide-static/icons/database.svg';
+import Disc3 from 'lucide-static/icons/disc-3.svg';
+import Presentation from 'lucide-static/icons/presentation.svg';
+import FolderGit2 from 'lucide-static/icons/folder-git-2.svg';
+import FolderCode from 'lucide-static/icons/folder-code.svg';
+import FolderCog from 'lucide-static/icons/folder-cog.svg';
+import FolderClock from 'lucide-static/icons/folder-clock.svg';
+import FolderSync from 'lucide-static/icons/folder-sync.svg';
+import FolderHeart from 'lucide-static/icons/folder-heart.svg';
+import FolderRoot from 'lucide-static/icons/folder-root.svg';
+import FolderKey from 'lucide-static/icons/folder-key.svg';
+import FolderLock from 'lucide-static/icons/folder-lock.svg';
+import FolderArchive from 'lucide-static/icons/folder-archive.svg';
+import FolderDown from 'lucide-static/icons/folder-down.svg';
+import FolderUp from 'lucide-static/icons/folder-up.svg';
+import FolderPen from 'lucide-static/icons/folder-pen.svg';
+import FolderCheck from 'lucide-static/icons/folder-check.svg';
+import FolderOutput from 'lucide-static/icons/folder-output.svg';
+import FolderTree from 'lucide-static/icons/folder-tree.svg';
+import FolderDot from 'lucide-static/icons/folder-dot.svg';
+import FolderKanban from 'lucide-static/icons/folder-kanban.svg';
+import FolderInput from 'lucide-static/icons/folder-input.svg';
+import FolderClosed from 'lucide-static/icons/folder-closed.svg';
+import Palette from 'lucide-static/icons/palette.svg';
 
 const RAW = {
   'terminal': Terminal,
@@ -135,6 +175,46 @@ const RAW = {
   'arrow-down': ArrowDown,
   'network': Network,
   'gauge': Gauge,
+  'file-json': FileJson,
+  'file-spreadsheet': FileSpreadsheet,
+  'file-audio': FileAudio,
+  'file-video': FileVideo,
+  'file-terminal': FileTerminal,
+  'file-cog': FileCog,
+  'file-lock': FileLock,
+  'file-key': FileKey,
+  'file-diff': FileDiff,
+  'file-type': FileType,
+  'file-digit': FileDigit,
+  'file-badge': FileBadge,
+  'file-clock': FileClock,
+  'package': Package,
+  'container': Container,
+  'book-open': BookOpen,
+  'database': Database,
+  'disc-3': Disc3,
+  'presentation': Presentation,
+  'folder-git-2': FolderGit2,
+  'folder-code': FolderCode,
+  'folder-cog': FolderCog,
+  'folder-clock': FolderClock,
+  'folder-sync': FolderSync,
+  'folder-heart': FolderHeart,
+  'folder-root': FolderRoot,
+  'folder-key': FolderKey,
+  'folder-lock': FolderLock,
+  'folder-archive': FolderArchive,
+  'folder-down': FolderDown,
+  'folder-up': FolderUp,
+  'folder-pen': FolderPen,
+  'folder-check': FolderCheck,
+  'folder-output': FolderOutput,
+  'folder-tree': FolderTree,
+  'folder-dot': FolderDot,
+  'folder-kanban': FolderKanban,
+  'folder-input': FolderInput,
+  'folder-closed': FolderClosed,
+  'palette': Palette,
 } as const;
 
 export type IconName = keyof typeof RAW;

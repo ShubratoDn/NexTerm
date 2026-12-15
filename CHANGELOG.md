@@ -4,6 +4,19 @@ All notable changes to NexTerm are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-15
+
+### Added
+- **20 colour themes**, 14 dark and 6 light: Dark, Midnight, Dracula, Nord, Tokyo Night, One Dark, Monokai, Gruvbox Dark, Solarized Dark, Catppuccin Mocha, GitHub Dark, Rosé Pine, Terminal Green, High Contrast, Light, Solarized Light, Gruvbox Light, Catppuccin Latte, One Light and Rosé Pine Dawn. A theme restyles the whole window, the title bar buttons and the terminal colours. Pick one in Settings → Appearance (with previews), or type "Theme" in the command palette. "System" still follows Windows
+- **Accent colours**: blue, violet, pink, red, orange, green and teal, or the colour that belongs to the theme
+- **Colourful file and folder icons** in the file browser. Folders get an icon by name (`.git`, `src`, `bin`, `etc`, `logs`, `tmp`, `.ssh`, `backups`, `downloads`, `uploads`, `docs`, `tests`, `dist`, `www`, `node_modules`, hidden folders and more) and files by name or type (code per language, JSON, config, shell scripts, spreadsheets, PDF and documents, images, audio, video, archives, packages, disk images, keys and certificates, fonts, databases, Dockerfile, README, LICENSE, `.env`, shell start-up files and more). Colours follow the theme. Settings → Appearance can switch back to the simple icons
+- Session folders in the sidebar show a folder icon that opens and closes
+
+### Changed
+- First stable release (1.0.0). The terminal, SFTP, sessions, import, server status, file editing and automatic update features of 0.x are unchanged and your settings are kept
+- More kinds of files (audio, video, packages, disk images, fonts) are downloaded instead of opened as text when double-clicked
+
+
 ## [0.6.0] - 2026-11-15
 
 ### Added

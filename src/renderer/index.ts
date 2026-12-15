@@ -6,7 +6,8 @@ import { importDialog } from './import-dialog';
 import { openPalette } from './palette';
 import type { PaletteItem } from './palette';
 import { initSidebar, renderSidebar } from './sidebar';
-import { applyTheme, applyUiFont, resolveTheme } from './theme';
+import { applyTheme, applyUiFont } from './theme';
+import { THEMES } from '../shared/themes';
 import { cleanError, toast } from './toast';
 import { initTransfers } from './transfers';
 import { initEditing } from './editing';
@@ -180,9 +181,11 @@ function setSidebarOpen(open: boolean): void {
   state.prefs.sidebarOpen = open;
   savePrefs();
   $('app').classList.toggle('sidebar-closed', !open);
-  const b = $('btn-sidebar');
-  b.replaceChildren(icon(open ? 'panel-left-close' : 'panel-left-open', 17));
-  b.title = open ? 'Hide sidebar (Ctrl+Shift+B)' : 'Show sidebar (Ctrl+Shift+B)';
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-role="sidebar"]')) {
+    b.replaceChildren(icon(open ? 'panel-left-close' : 'panel-left-open', 16));
+    b.setAttribute('aria-pressed', String(open));
+    b.title = open ? 'Hide sidebar (Ctrl+Shift+B)' : 'Show sidebar (Ctrl+Shift+B)';
+  }
 }
 
 /* ------------------------------------------------------------------ palette & shortcuts */
@@ -213,6 +216,12 @@ function paletteItems(): PaletteItem[] {
   act('Zoom in', 'plus', () => zoomBy(1, 'content'), `${mod}+=`);
   act('Zoom out', 'plus', () => zoomBy(-1, 'content'), `${mod}+-`);
   act('Settings', 'settings', () => void openSettings());
+  for (const th of [{ id: 'system', label: 'System' }, ...THEMES]) {
+    items.push({
+      group: 'Themes', title: `Theme: ${th.label}`, icon: 'palette', subtitle: state.settings.theme === th.id ? 'Current' : undefined,
+      run: () => void api.setSettings({ theme: th.id }).then((s) => { state.settings = s; applySettingsToTerminals(); }).catch((e) => toast('error', cleanError(e))),
+    });
+  }
 
   for (const s of [...state.sessions].sort((a, b) => a.name.localeCompare(b.name))) {
     items.push({ group: 'Sessions', title: `Connect to ${s.name}`, subtitle: describeSession(s), icon: KIND_META[s.kind].icon, run: () => openSaved(s) });
@@ -282,7 +291,21 @@ function renderWelcome(): void {
         h('button', { class: 'btn', onclick: () => void importConnections() }, icon('folder-open', 15), found.length ? 'Choose another file…' : 'Import connections…')));
   }
 
+  const welcomeSidebarBtn = h(
+    'button',
+    {
+      class: 'icon-btn',
+      title: state.prefs.sidebarOpen ? 'Hide sidebar (Ctrl+Shift+B)' : 'Show sidebar (Ctrl+Shift+B)',
+      'aria-label': 'Toggle sidebar',
+      'aria-pressed': String(state.prefs.sidebarOpen),
+      'data-role': 'sidebar',
+    },
+    icon(state.prefs.sidebarOpen ? 'panel-left-close' : 'panel-left-open', 16),
+  );
+  welcomeSidebarBtn.addEventListener('click', () => setSidebarOpen(!state.prefs.sidebarOpen));
+
   el.replaceChildren(
+    h('div', { class: 'welcome-bar' }, welcomeSidebarBtn),
     h('div', { class: 'welcome-inner' },
       h('div', { class: 'mark' }, h('img', { src: 'icon.svg', alt: '', width: 44, height: 44 }), h('div', {}, h('h1', {}, 'NexTerm', state.version ? h('span', { class: 'ver' }, `v${state.version}`) : null), h('p', { class: 'tag' }, 'SSH, SFTP, Telnet, serial and local terminals in one window'))),
       onboard,
@@ -343,15 +366,15 @@ async function init(): Promise<void> {
   state.settings = await api.getSettings();
   state.version = await api.getVersion().catch(() => '');
   applyUiFont(state.settings);
-  applyTheme(state.settings.theme);
+  applyTheme(state.settings.theme, state.settings.accent);
   // xterm measures glyphs once, so the bundled fonts must be ready before the first terminal opens.
   await Promise.all(['400 13px "JetBrains Mono"', '700 13px "JetBrains Mono"', '400 13px "Inter"'].map((f) => document.fonts.load(f))).catch(() => undefined);
 
   $('btn-newtab').replaceChildren(icon('plus', 16));
   $('btn-newtab').addEventListener('click', () => openLocal());
-  $('btn-sidebar').addEventListener('click', () => setSidebarOpen(!state.prefs.sidebarOpen));
   $('btn-palette').replaceChildren(icon('search', 14), h('span', {}, 'Search'), h('kbd', {}, `${mod}+Shift+P`));
   $('btn-palette').addEventListener('click', () => openPalette(paletteItems()));
+  hooks.toggleSidebar = () => setSidebarOpen(!state.prefs.sidebarOpen);
   setSidebarOpen(state.prefs.sidebarOpen);
 
   initTransfers();
@@ -384,7 +407,6 @@ async function init(): Promise<void> {
   initWorkspaceEvents();
   onStateChange(onChange);
   state.sessions = await api.listSessions();
-  resolveTheme(state.settings.theme);
   onChange();
   void refreshImportSources(); // detection can take a moment (it queries the registry); do not block the first paint
 }

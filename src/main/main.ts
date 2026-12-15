@@ -19,7 +19,7 @@ import { checkSize, parseSessionInput, parseSettingsPatch } from './validate';
 import { MonitorHub } from './monitor';
 import { REGISTRY, buildPreview, detectSources, loadSource } from './importers';
 import { sessionKey } from './importers/common';
-import type { ImportSourceId, OpenRequest, OpenResult, TreeTransferResult } from '../shared/types';
+import type { ImportSourceId, OpenRequest, OpenResult, PasteConflictItem, PasteConflictMode, PasteFilesPrepared, TreeTransferResult } from '../shared/types';
 
 const INDEX = path.join(__dirname, '..', 'renderer', 'index.html');
 const INDEX_URL = pathToFileURL(INDEX).href;
@@ -32,6 +32,14 @@ interface Live {
 const live = new Map<string, Live>();
 const dropped = new Set<string>();
 const importAllowed = new Set<string>();
+interface PendingPaste {
+  owner: number;
+  connId: string;
+  remoteDir: string;
+  files: string[];
+  expiresAt: number;
+}
+const pendingPastes = new Map<string, PendingPaste>();
 const TITLEBAR_HEIGHT = 40;
 
 /** Starts a transfer whose progress is pushed to the window that asked for it. */
@@ -180,6 +188,8 @@ async function uploadLocalPaths(
   allow: (local: string) => boolean,
   /** Give a file a new name instead of replacing a file of the same name on the server. */
   keepExisting = false,
+  /** Merge/overwrite into an existing folder of the same name instead of creating a numbered copy. */
+  replaceFolders = false,
 ): Promise<TreeTransferResult> {
   const out: TreeTransferResult = { files: 0, folders: 0, skipped: 0 };
   const accepted: { local: string; kind: 'file' | 'dir' }[] = [];
@@ -214,7 +224,7 @@ async function uploadLocalPaths(
         await sftpOps.put(s, a.local, joinRemote(remoteDir, name), t);
         out.files++;
       } else {
-        const r = await uploadTree(s, a.local, remoteDir, t);
+        const r = await uploadTree(s, a.local, remoteDir, t, replaceFolders);
         out.files += r.files;
         out.folders += r.folders;
         out.skipped += r.skipped;
@@ -373,13 +383,51 @@ function registerIpc(): void {
   });
 
   // Paste files that were copied in the system's file manager (Explorer, Files...). The list is read here from the
-  // operating system's clipboard, never taken from the page. Resolves with null when the clipboard holds no files.
-  handle('sftp:pasteFiles', async (e, id, dir) => {
-    const s = await getSftp(id, e.sender.id);
+  // operating system's clipboard, never taken from the page. Prepared pastes are single-use and bound to this window.
+  const parseConflict = (v: unknown): PasteConflictMode => {
+    if (v === undefined || v === 'keep-both') return 'keep-both';
+    if (v === 'replace') return 'replace';
+    throw new Error('invalid conflict resolution');
+  };
+  const prunePendingPastes = () => {
+    const now = Date.now();
+    for (const [k, v] of pendingPastes) if (v.expiresAt <= now) pendingPastes.delete(k);
+  };
+  handle('sftp:preparePasteFiles', async (e, id, dir): Promise<PasteFilesPrepared | null> => {
+    prunePendingPastes();
+    const connId = str(id, 'connection');
+    const s = await getSftp(connId, e.sender.id);
     const remoteDir = str(dir, 'path');
     const files = await readClipboardFiles();
     if (files.length === 0) return null;
-    return uploadLocalPaths(e, s, remoteDir, files, () => true, true);
+    const existing = new Map((await sftpOps.list(s, remoteDir)).map((x) => [x.name, x]));
+    const conflicts: PasteConflictItem[] = [];
+    const seen = new Set<string>();
+    for (const local of files) {
+      const name = path.basename(local);
+      if (!seen.has(name) && existing.has(name)) {
+        seen.add(name);
+        conflicts.push({ name, isDir: existing.get(name)!.isDir });
+      }
+    }
+    const token = randomUUID();
+    pendingPastes.set(token, { owner: e.sender.id, connId, remoteDir, files, expiresAt: Date.now() + 5 * 60_000 });
+    return { token, conflicts, total: files.length };
+  });
+  handle('sftp:commitPasteFiles', async (e, token, conflict) => {
+    prunePendingPastes();
+    const key = str(token, 'paste token');
+    const pending = pendingPastes.get(key);
+    if (!pending || pending.owner !== e.sender.id) throw new Error('paste operation expired');
+    pendingPastes.delete(key);
+    const mode = parseConflict(conflict);
+    const s = await getSftp(pending.connId, e.sender.id);
+    return uploadLocalPaths(e, s, pending.remoteDir, pending.files, () => true, mode === 'keep-both', mode === 'replace');
+  });
+  handle('sftp:cancelPasteFiles', (e, token) => {
+    const key = str(token, 'paste token');
+    const pending = pendingPastes.get(key);
+    if (pending && pending.owner === e.sender.id) pendingPastes.delete(key);
   });
 
   // ---- open remote files in a local program (Edit / Open with); saved changes are uploaded again
@@ -410,15 +458,16 @@ function registerIpc(): void {
   });
 
   // ---- copy / cut / paste of remote files, on one server or between two
-  handle('sftp:copy', async (e, fromId, paths, toId, dir, move) => {
+  handle('sftp:copy', async (e, fromId, paths, toId, dir, move, conflict) => {
     if (!Array.isArray(paths) || paths.length === 0 || paths.length > 1000) throw new Error('invalid file list');
     const from = await getSftp(fromId, e.sender.id);
     const to = fromId === toId ? from : await getSftp(toId, e.sender.id);
     const items = paths.map((x) => str(x, 'path'));
     const isMove = move === true;
+    const conflictMode = parseConflict(conflict);
     let t: Transfer | undefined;
     try {
-      const r = await copyItems(from, items, to, str(dir, 'path'), { move: isMove, sameConn: fromId === toId }, (bytes, files) => {
+      const r = await copyItems(from, items, to, str(dir, 'path'), { move: isMove, sameConn: fromId === toId, conflict: conflictMode }, (bytes, files) => {
         t = startTransfer(e, 'copy', items.length === 1 ? path.posix.basename(items[0].replace(/\/+$/, '')) : `${items.length} items`);
         t.setTotals(bytes, files);
         return t;

@@ -18,7 +18,7 @@ if (process.platform !== 'win32') {
 }
 const require = createRequire(import.meta.url);
 const config = require('../electron-builder.win.cjs');
-const prepackaged = resolve('release', 'NexTerm-win32-x64');
+const prepackaged = resolve(process.env.NEXTERM_OUT || 'release', 'NexTerm-win32-x64');
 if (!existsSync(join(prepackaged, 'NexTerm.exe'))) {
   console.error('Run "npm run package" first: release/NexTerm-win32-x64/NexTerm.exe is missing.');
   process.exit(1);

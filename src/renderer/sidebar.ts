@@ -147,7 +147,7 @@ export function renderSidebar(): void {
 
   for (const [name, items] of [...folders].sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))) {
     const collapsed = !filter && state.prefs.collapsedFolders.includes(name);
-    const head = h('button', { class: 'folder-row', 'aria-expanded': String(!collapsed) }, icon(collapsed ? 'chevron-right' : 'chevron-down', 14), h('span', {}, name), h('span', { class: 'count' }, String(items.length)));
+    const head = h('button', { class: 'folder-row', 'aria-expanded': String(!collapsed) }, icon(collapsed ? 'chevron-right' : 'chevron-down', 14), icon(collapsed ? 'folder' : 'folder-open', 15, 'fold'), h('span', {}, name), h('span', { class: 'count' }, String(items.length)));
     head.addEventListener('click', () => {
       const set = new Set(state.prefs.collapsedFolders);
       if (!set.delete(name)) set.add(name);

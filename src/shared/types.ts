@@ -40,7 +40,12 @@ export interface Settings {
   fontSize: number;
   /** First font family name; the renderer appends fallbacks. */
   fontFamily: string;
-  theme: 'system' | 'dark' | 'light';
+  /** "system" (follow the operating system) or the id of a theme from shared/themes.ts. */
+  theme: string;
+  /** "theme" keeps the accent colour of the chosen theme; otherwise the id of an accent from shared/themes.ts. */
+  accent: string;
+  /** Colourful icons that depend on the name of a file or folder, or the plain icons of older versions. */
+  fileIcons: 'detailed' | 'simple';
   scrollback: number;
   cursorBlink: boolean;
   cursorStyle: 'block' | 'bar' | 'underline';
@@ -67,6 +72,8 @@ export const DEFAULT_SETTINGS: Settings = {
   fontSize: 13,
   fontFamily: 'JetBrains Mono',
   theme: 'system',
+  accent: 'theme',
+  fileIcons: 'detailed',
   scrollback: 10000,
   cursorBlink: true,
   cursorStyle: 'bar',
@@ -239,6 +246,19 @@ export interface SftpTreeSize {
   dirs: number;
   /** The walk stopped at a safety limit, so the numbers are a lower bound. */
   truncated: boolean;
+}
+
+export type PasteConflictMode = 'keep-both' | 'replace';
+
+export interface PasteConflictItem {
+  name: string;
+  isDir: boolean;
+}
+
+export interface PasteFilesPrepared {
+  token: string;
+  conflicts: PasteConflictItem[];
+  total: number;
 }
 
 export interface TreeTransferResult {

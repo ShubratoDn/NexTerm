@@ -1,4 +1,5 @@
 import type { AuthMethod, SessionInput, SessionKind, Settings } from '../shared/types';
+import { isAccentChoice, isThemeChoice } from '../shared/themes';
 
 const KINDS: SessionKind[] = ['ssh', 'sftp', 'telnet', 'local', 'serial'];
 const isSsh = (k: SessionKind) => k === 'ssh' || k === 'sftp';
@@ -69,8 +70,16 @@ export function parseSettingsPatch(x: unknown): Partial<Settings> {
   if (o.scrollback !== undefined) out.scrollback = int(o.scrollback, 'scrollback', 0, 1_000_000);
   if (o.fontFamily !== undefined) out.fontFamily = str(o.fontFamily, 'fontFamily', 200, true);
   if (o.theme !== undefined) {
-    if (o.theme !== 'dark' && o.theme !== 'light' && o.theme !== 'system') throw new Error('invalid theme');
+    if (!isThemeChoice(o.theme)) throw new Error('invalid theme');
     out.theme = o.theme;
+  }
+  if (o.accent !== undefined) {
+    if (!isAccentChoice(o.accent)) throw new Error('invalid accent colour');
+    out.accent = o.accent;
+  }
+  if (o.fileIcons !== undefined) {
+    if (o.fileIcons !== 'detailed' && o.fileIcons !== 'simple') throw new Error('invalid file icon style');
+    out.fileIcons = o.fileIcons;
   }
   if (o.cursorStyle !== undefined) {
     if (o.cursorStyle !== 'block' && o.cursorStyle !== 'bar' && o.cursorStyle !== 'underline') {

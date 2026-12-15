@@ -10,7 +10,7 @@ import { MonitorBar } from './monitor-bar';
 import { cleanError, toast } from './toast';
 import { copyToClipboard, readFromClipboard } from './clipboard';
 import { shellQuote } from '../shared/format';
-import { applyTheme, applyUiFont, fontStack, resolveTheme, termTheme } from './theme';
+import { applyTheme, applyUiFont, fontStack, termTheme } from './theme';
 import { describeSession, emitChange, savePrefs, state, touchRecent } from './state';
 import type { OpenRequest, SessionInput, SessionKind, SessionSummary } from '../shared/types';
 
@@ -47,7 +47,7 @@ export interface Tab {
   observer: ResizeObserver;
 }
 
-export const hooks: { editSession?: (id: string) => void; key?: (ev: KeyboardEvent) => boolean } = {};
+export const hooks: { editSession?: (id: string) => void; key?: (ev: KeyboardEvent) => boolean; toggleSidebar?: () => void } = {};
 
 const tabs: Tab[] = [];
 const byConn = new Map<string, Tab>();
@@ -85,7 +85,7 @@ function termOptions() {
     scrollback: s.scrollback,
     cursorBlink: s.cursorBlink,
     cursorStyle: s.cursorStyle,
-    theme: termTheme(resolveTheme(s.theme)),
+    theme: termTheme(s.theme),
     allowProposedApi: true, // required by the search addon's match highlighting
     macOptionIsMeta: true,
   };
@@ -126,8 +126,20 @@ function create(spec: Spec): Tab {
   findBtn.addEventListener('click', () => toggleFind(tab));
   const reconnectBtn = h('button', { class: 'icon-btn hidden', title: 'Reconnect', 'aria-label': 'Reconnect', 'data-role': 'reconnect' }, icon('rotate-cw', 16));
   reconnectBtn.addEventListener('click', () => void connect(tab));
+  const sidebarBtn = h(
+    'button',
+    {
+      class: 'icon-btn',
+      title: state.prefs.sidebarOpen ? 'Hide sidebar (Ctrl+Shift+B)' : 'Show sidebar (Ctrl+Shift+B)',
+      'aria-label': 'Toggle sidebar',
+      'aria-pressed': String(state.prefs.sidebarOpen),
+      'data-role': 'sidebar',
+    },
+    icon(state.prefs.sidebarOpen ? 'panel-left-close' : 'panel-left-open', 16),
+  );
+  sidebarBtn.addEventListener('click', () => hooks.toggleSidebar?.());
 
-  const bar = h('div', { class: 'pane-bar' }, icon(KIND_META[tab.kind].icon, 15), h('span', { class: 'who' }, tab.title), h('span', { class: 'where' }, tab.subtitle), h('span', { class: 'spacer' }), reconnectBtn, tab.kind === 'ssh' ? filesBtn : null, sftpOnly ? null : findBtn);
+  const bar = h('div', { class: 'pane-bar' }, icon(KIND_META[tab.kind].icon, 15), h('span', { class: 'who' }, tab.title), h('span', { class: 'where' }, tab.subtitle), h('span', { class: 'spacer' }), reconnectBtn, tab.kind === 'ssh' ? filesBtn : null, sftpOnly ? null : findBtn, sidebarBtn);
   if (tab.kind === 'ssh') {
     tab.sftp = new SftpPane(() => tab.connId, { openTerminal: (dir) => openTerminalHere(tab, dir) });
     main.append(tab.sftp.el, resizer(tab.sftp.el), termArea);
@@ -573,7 +585,7 @@ export function toggleFiles(): void {
 
 export function applySettingsToTerminals(): void {
   applyUiFont(state.settings);
-  const r = applyTheme(state.settings.theme);
+  applyTheme(state.settings.theme, state.settings.accent);
   const o = termOptions();
   for (const t of tabs) {
     t.term.options.fontSize = o.fontSize;
@@ -581,7 +593,7 @@ export function applySettingsToTerminals(): void {
     t.term.options.scrollback = o.scrollback;
     t.term.options.cursorBlink = o.cursorBlink;
     t.term.options.cursorStyle = o.cursorStyle;
-    t.term.options.theme = termTheme(r);
+    t.term.options.theme = termTheme(state.settings.theme);
     refitSoon(t);
     syncMonitor(t); // the server status setting may have changed
   }

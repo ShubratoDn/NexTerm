@@ -196,14 +196,23 @@ export async function downloadTree(s: SFTPWrapper, remoteRoot: string, localPare
   return out;
 }
 
-/** Uploads a local folder into `remoteParent`, under a name that does not overwrite anything. */
-export async function uploadTree(s: SFTPWrapper, localRoot: string, remoteParent: string, prog?: Progress): Promise<TreeTransferResult> {
+/** Uploads a local folder into `remoteParent`. When `replace` is true, merges/overwrites into an existing folder of the same name. */
+export async function uploadTree(s: SFTPWrapper, localRoot: string, remoteParent: string, prog?: Progress, replace = false): Promise<TreeTransferResult> {
   const name = path.basename(localRoot);
   assertBaseName(name);
-  const existing = new Set((await sftpOps.list(s, remoteParent)).map((e) => e.name));
-  const remoteRoot = joinRemote(remoteParent, uniqueName(name, (c) => existing.has(c)));
-  await sftpOps.mkdir(s, remoteRoot);
-  const out: TreeTransferResult = { ...result(), folders: 1 };
+  const entries = await sftpOps.list(s, remoteParent);
+  const existingMap = new Map(entries.map((e) => [e.name, e]));
+  const remoteName = replace ? name : uniqueName(name, (c) => existingMap.has(c));
+  const remoteRoot = joinRemote(remoteParent, remoteName);
+  const existingEntry = existingMap.get(remoteName);
+  let createdRoot = false;
+  if (replace && existingEntry) {
+    if (!existingEntry.isDir) throw new Error(`Cannot replace file “${name}” with a folder.`);
+  } else {
+    await sftpOps.mkdir(s, remoteRoot);
+    createdRoot = true;
+  }
+  const out: TreeTransferResult = { ...result(), folders: createdRoot ? 1 : 0 };
   const note = (e: unknown) => {
     out.skipped++;
     out.firstError ??= (e as Error).message;
@@ -211,10 +220,12 @@ export async function uploadTree(s: SFTPWrapper, localRoot: string, remoteParent
   const tree = walkLocal(localRoot);
   out.skipped += tree.skipped;
   for (const rel of tree.dirs) {
+    const dirPath = joinRemote(remoteRoot, ...rel.split('/'));
     try {
-      await sftpOps.mkdir(s, joinRemote(remoteRoot, ...rel.split('/')));
+      await sftpOps.mkdir(s, dirPath);
       out.folders++;
     } catch (e) {
+      if (replace && (await sftpOps.isDir(s, dirPath).catch(() => false))) continue;
       note(e);
     }
   }

@@ -17,6 +17,8 @@ import type {
   UpdateStatus,
   EditOpened,
   EditStatus,
+  PasteConflictMode,
+  PasteFilesPrepared,
   TransferProgress,
   TreeTransferResult,
 } from './types';
@@ -88,12 +90,16 @@ export interface TermApi {
      */
     edit(connId: string, remotePath: string, mode: 'edit' | 'default' | 'choose'): Promise<EditOpened | null>;
     /**
-     * Uploads the files and folders that were copied in the system's file manager (for example Windows Explorer).
+     * Reads files/folders from the system clipboard and checks for name conflicts in `remoteDir`.
      * Resolves with null if the system clipboard holds no files.
      */
-    pasteFiles(connId: string, remoteDir: string): Promise<TreeTransferResult | null>;
-    /** Copies or moves files and folders, within one server or from one connection to another. Never overwrites. */
-    copy(fromConnId: string, remotePaths: string[], toConnId: string, remoteDir: string, move: boolean): Promise<TreeTransferResult>;
+    preparePasteFiles(connId: string, remoteDir: string): Promise<PasteFilesPrepared | null>;
+    /** Uploads the files prepared by `preparePasteFiles` using the chosen conflict resolution. */
+    commitPasteFiles(token: string, conflict: PasteConflictMode): Promise<TreeTransferResult>;
+    /** Discards a prepared system-clipboard paste if the user cancels the conflict dialog. */
+    cancelPasteFiles(token: string): Promise<void>;
+    /** Copies or moves files and folders, within one server or from one connection to another. */
+    copy(fromConnId: string, remotePaths: string[], toConnId: string, remoteDir: string, move: boolean, conflict?: PasteConflictMode): Promise<TreeTransferResult>;
     realpath(connId: string, path: string): Promise<string>;
     list(connId: string, path: string): Promise<SftpEntry[]>;
     download(connId: string, remotePath: string): Promise<string | null>;
@@ -109,7 +115,8 @@ export interface TermApi {
     treeSize(connId: string, path: string): Promise<SftpTreeSize>;
     /** Downloads a folder with everything in it; asks for the destination. */
     downloadTree(connId: string, remotePath: string): Promise<TreeTransferResult>;
-    /** Asks for a local folder and uploads it, with everything in it, into emoteDir. */
+    /** Asks for a local folder and uploads it, with everything in it, into 
+emoteDir. */
     uploadFolder(connId: string, remoteDir: string): Promise<TreeTransferResult>;
     /** Deletes a folder and everything in it. */
     removeTree(connId: string, path: string): Promise<TreeTransferResult>;

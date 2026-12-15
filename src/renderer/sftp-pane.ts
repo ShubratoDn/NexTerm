@@ -1,29 +1,20 @@
 import { formatSize, h } from './dom';
 import { icon } from './icons';
 import type { IconName } from './icons';
-import { askConfirm, askText } from './dialogs';
+import { askConfirm, askPasteConflict, askText } from './dialogs';
 import { showMenu } from './menu';
 import type { MenuEntry } from './menu';
 import { showProperties } from './properties-dialog';
 import { cleanError, toast, withResult } from './toast';
 import { copyToClipboard, readFromClipboard } from './clipboard';
 import { savePrefs, state } from './state';
-import type { SftpEntry, TreeTransferResult } from '../shared/types';
+import type { PasteConflictItem, PasteConflictMode, PasteFilesPrepared, SftpEntry, TreeTransferResult } from '../shared/types';
+import { groupOfExt, kindOf } from '../shared/file-icons';
 
 type SortKey = 'name' | 'mtime' | 'size';
 
-const EXT: Record<string, IconName> = {};
-const ext = (icn: IconName, list: string) => list.split(' ').forEach((e) => (EXT[e] = icn));
-ext('file-image', 'png jpg jpeg gif webp svg bmp ico tif tiff');
-ext('file-archive', 'zip tar gz tgz xz bz2 7z rar zst deb rpm');
-ext('file-code', 'js mjs ts tsx jsx py sh bash zsh c cc cpp h hpp go rs java kt rb php sql json yaml yml toml xml html css conf cfg ini service');
-ext('file-text', 'txt md log csv rst');
-
-function fileIcon(e: SftpEntry): IconName {
-  if (e.isDir) return 'folder';
-  if (e.isLink) return 'link';
-  const dot = e.name.lastIndexOf('.');
-  return (dot > 0 && EXT[e.name.slice(dot + 1).toLowerCase()]) || 'file';
+function kindFor(e: SftpEntry) {
+  return kindOf(e.name, e.isDir, e.isLink, state.settings.fileIcons !== 'simple');
 }
 
 const join = (dir: string, name: string) => (dir.endsWith('/') ? dir + name : `${dir}/${name}`);
@@ -33,7 +24,41 @@ const parentOf = (p: string) => {
   return i <= 0 ? '/' : t.slice(0, i);
 };
 const baseOf = (p: string) => p.replace(/\/+$/, '').slice(p.replace(/\/+$/, '').lastIndexOf('/') + 1) || '/';
-const fmtDate = (ms: number) => (ms ? new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
+const fmtDate = (ms: number) =>
+  ms
+    ? new Date(ms).toLocaleString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '';
+const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+const COL_DT_DEFAULT = 156;
+const COL_SZ_DEFAULT = 76;
+const COL_DT_MIN = 70;
+const COL_DT_MAX = 360;
+const COL_SZ_MIN = 48;
+const COL_SZ_MAX = 220;
+const COL_NAME_MIN = 80;
+
+function highlightMatches(text: string, query: string): (string | Node)[] {
+  if (!query) return [text];
+  const lower = text.toLowerCase();
+  const q = query.toLowerCase();
+  const out: (string | Node)[] = [];
+  let i = 0;
+  let pos = lower.indexOf(q, i);
+  while (pos !== -1) {
+    if (pos > i) out.push(text.slice(i, pos));
+    out.push(h('mark', { class: 'sftp-hl' }, text.slice(pos, pos + q.length)));
+    i = pos + q.length;
+    pos = lower.indexOf(q, i);
+  }
+  if (i < text.length) out.push(text.slice(i));
+  return out;
+}
 const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
 
 /** Files that were copied or cut and wait to be pasted. Shared by every file browser, so it also works between servers. */
@@ -49,11 +74,11 @@ let fileClip: FileClip | null = null;
 
 /** Files that make no sense in a text editor: these are downloaded when double-clicked. */
 const BINARY = new Set('exe dll so bin iso img pdf doc docx xls xlsx ppt pptx odt ods mp3 mp4 mkv avi mov wav flac ogg woff woff2 ttf otf class jar db sqlite pyc o a dmg'.split(' '));
+const BINARY_GROUPS = new Set(['image', 'archive', 'audio', 'video', 'package', 'disc', 'font', 'binary']);
 function isBinaryName(name: string): boolean {
   const dot = name.lastIndexOf('.');
   const e = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
-  const icn = EXT[e];
-  return BINARY.has(e) || icn === 'file-archive' || icn === 'file-image';
+  return BINARY.has(e) || BINARY_GROUPS.has(groupOfExt(e));
 }
 
 const LARGE_FILE = 10 * 1024 * 1024;
@@ -72,11 +97,17 @@ export class SftpPane {
   private list = h('div', { class: 'sftp-list', role: 'listbox', 'aria-multiselectable': 'true', tabIndex: 0 });
   private foot = h('span', {});
   private cols = h('div', { class: 'sftp-cols' });
+  private searchInput = h('input', { placeholder: 'Search files…', spellcheck: false, 'aria-label': 'Search files in current folder' });
+  private searchCount = h('span', { class: 'sftp-search-count' });
+  private searchBar: HTMLElement;
+  private searchBtn = h('button', { class: 'icon-btn', title: 'Search files (Ctrl+F or start typing)', 'aria-label': 'Search files', 'aria-pressed': 'false' }, icon('search', 15));
   private hiddenBtn = h('button', { class: 'icon-btn', title: 'Show hidden files', 'aria-label': 'Show hidden files', 'aria-pressed': String(state.prefs.showHidden) }, icon('eye', 15));
 
   private cwd = '';
   private entries: SftpEntry[] = [];
   private visibleRows: SftpEntry[] = [];
+  private searchQuery = '';
+  private searchOpen = false;
   /** Row elements by name. Selecting only changes their classes, so a double-click never loses its target. */
   private rowEls = new Map<string, HTMLElement>();
   private selected = new Set<string>();
@@ -103,6 +134,18 @@ export class SftpPane {
       savePrefs();
       this.render();
     });
+    const closeSearchBtn = h('button', { class: 'icon-btn', title: 'Close search (Esc)', 'aria-label': 'Close search' }, icon('x', 13));
+    closeSearchBtn.addEventListener('click', () => this.closeSearch(true));
+    this.searchBar = h('div', { class: 'sftp-search hidden' }, icon('search', 14), this.searchInput, this.searchCount, closeSearchBtn);
+    this.searchBtn.addEventListener('click', () => {
+      if (this.searchOpen) this.closeSearch(true);
+      else this.openSearch('');
+    });
+    this.searchInput.addEventListener('input', () => {
+      this.searchQuery = this.searchInput.value;
+      this.applySearchFilter();
+    });
+    this.searchInput.addEventListener('keydown', (ev) => this.onSearchKey(ev));
 
     const dropzone = h('div', { class: 'dropzone' }, icon('upload', 26), h('div', {}, 'Drop files or folders to upload here'));
     this.el = h(
@@ -113,12 +156,13 @@ export class SftpPane {
         tool('refresh-cw', 'Refresh (F5)', () => void this.load(this.cwd)),
         tool('folder-plus', 'New folder', () => void this.newFolder()),
         tool('upload', 'Upload files', () => void this.upload()),
+        this.searchBtn,
         this.hiddenBtn,
         tool('ellipsis', 'More actions', (ev) => {
           const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
           this.backgroundMenu(r.left, r.bottom + 2);
         })),
-      this.crumbs, this.cols, this.list,
+      this.crumbs, this.searchBar, this.cols, this.list,
       h('div', { class: 'sftp-foot' }, this.foot),
       dropzone,
     );
@@ -162,7 +206,9 @@ export class SftpPane {
       if (paths.length) void this.uploadPaths(paths);
     });
 
+    this.applyColWidths();
     this.renderCols();
+    this.initMarquee();
   }
 
   /** Loads the home folder the first time the panel is shown. */
@@ -213,7 +259,10 @@ export class SftpPane {
       this.entries = entries;
       // keep the selection across a refresh of the same folder, dropping what no longer exists
       this.selected = sameFolder ? new Set([...this.selected].filter((n) => entries.some((e) => e.name === n))) : new Set();
-      if (!sameFolder) this.anchor = null;
+      if (!sameFolder) {
+        this.anchor = null;
+        this.closeSearch(false);
+      }
       this.status = 'idle';
       this.renderCrumbs();
       this.render();
@@ -234,8 +283,166 @@ export class SftpPane {
     });
   }
 
+  private searchMatches(): SftpEntry[] {
+    const q = this.searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return this.visibleRows.filter((e) => e.name.toLowerCase().includes(q));
+  }
+
+  private updateSearchStatus(): void {
+    if (!this.searchOpen) return;
+    const q = this.searchQuery.trim();
+    if (!q) {
+      this.searchBar.classList.remove('no-match');
+      this.searchCount.textContent = '';
+      return;
+    }
+    const matches = this.searchMatches();
+    this.searchBar.classList.toggle('no-match', matches.length === 0);
+    if (matches.length === 0) {
+      this.searchCount.textContent = 'No matches';
+      return;
+    }
+    const curIdx = matches.findIndex((m) => m.name === this.anchor);
+    this.searchCount.textContent = curIdx >= 0 ? `${curIdx + 1} / ${matches.length}` : `${matches.length}`;
+  }
+
+  private openSearch(initial = ''): void {
+    this.searchOpen = true;
+    this.searchBar.classList.remove('hidden');
+    this.searchBtn.setAttribute('aria-pressed', 'true');
+    if (initial) {
+      this.searchInput.value = initial;
+      this.searchQuery = initial;
+    }
+    this.searchInput.focus();
+    if (!initial) this.searchInput.select();
+    else this.searchInput.setSelectionRange(initial.length, initial.length);
+    this.applySearchFilter();
+  }
+
+  private closeSearch(refocusList: boolean): void {
+    if (!this.searchOpen && !this.searchQuery) return;
+    this.searchOpen = false;
+    this.searchQuery = '';
+    this.searchInput.value = '';
+    this.searchBar.classList.add('hidden');
+    this.searchBar.classList.remove('no-match');
+    this.searchCount.textContent = '';
+    this.searchBtn.setAttribute('aria-pressed', 'false');
+    if (this.status === 'idle') this.render();
+    if (refocusList) this.list.focus({ preventScroll: true });
+  }
+
+  private applySearchFilter(): void {
+    if (this.status !== 'idle') return;
+    this.render();
+    const matches = this.searchMatches();
+    if (matches.length > 0) {
+      const current = matches.find((m) => m.name === this.anchor) ?? matches[0];
+      this.selected = new Set([current.name]);
+      this.anchor = current.name;
+      this.paintSelection();
+      this.rowEls.get(current.name)?.scrollIntoView({ block: 'nearest' });
+    }
+    this.updateSearchStatus();
+  }
+
+  private onSearchKey(ev: KeyboardEvent): void {
+    ev.stopPropagation();
+    const matches = this.searchMatches();
+    const idx = matches.findIndex((r) => r.name === this.anchor);
+    const jump = (delta: number) => {
+      if (matches.length === 0) return;
+      ev.preventDefault();
+      const next = idx < 0 ? (delta > 0 ? 0 : matches.length - 1) : (idx + delta + matches.length) % matches.length;
+      const t = matches[next];
+      this.selected = new Set([t.name]);
+      this.anchor = t.name;
+      this.paintSelection();
+      this.rowEls.get(t.name)?.scrollIntoView({ block: 'nearest' });
+    };
+    switch (ev.key) {
+      case 'Escape':
+        ev.preventDefault();
+        this.closeSearch(true);
+        return;
+      case 'Backspace':
+        if (this.searchInput.value === '') {
+          ev.preventDefault();
+          this.closeSearch(true);
+        }
+        return;
+      case 'ArrowDown':
+        return jump(1);
+      case 'ArrowUp':
+        return jump(-1);
+      case 'Enter': {
+        ev.preventDefault();
+        const target = matches[idx >= 0 ? idx : 0] ?? this.visibleRows.find((r) => r.name === this.anchor);
+        if (target) this.open(target);
+        return;
+      }
+    }
+  }
+
+  private applyColWidths(): void {
+    const dt = clamp(Number(state.prefs.sftpColModified) || COL_DT_DEFAULT, COL_DT_MIN, COL_DT_MAX);
+    const sz = clamp(Number(state.prefs.sftpColSize) || COL_SZ_DEFAULT, COL_SZ_MIN, COL_SZ_MAX);
+    this.el.style.setProperty('--col-dt', `${dt}px`);
+    this.el.style.setProperty('--col-sz', `${sz}px`);
+  }
+
+  private attachColResizer(handle: HTMLElement, which: 'dt' | 'sz'): void {
+    handle.addEventListener('click', (ev) => ev.stopPropagation());
+    handle.addEventListener('dblclick', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (which === 'dt') state.prefs.sftpColModified = COL_DT_DEFAULT;
+      else state.prefs.sftpColSize = COL_SZ_DEFAULT;
+      this.applyColWidths();
+      savePrefs();
+    });
+    handle.addEventListener('mousedown', (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const startX = ev.clientX;
+      const startDt = clamp(Number(state.prefs.sftpColModified) || COL_DT_DEFAULT, COL_DT_MIN, COL_DT_MAX);
+      const startSz = clamp(Number(state.prefs.sftpColSize) || COL_SZ_DEFAULT, COL_SZ_MIN, COL_SZ_MAX);
+      // Available inner width inside `.sftp-cols` (24px horizontal padding + 16px for two 8px grid gaps).
+      const paneW = Math.max(COL_NAME_MIN + COL_DT_MIN + COL_SZ_MIN, this.cols.clientWidth - 40);
+      handle.classList.add('dragging');
+      document.body.style.cursor = 'col-resize';
+      const move = (me: MouseEvent) => {
+        const dx = me.clientX - startX;
+        if (which === 'dt') {
+          const maxDt = Math.min(COL_DT_MAX, Math.max(COL_DT_MIN, paneW - startSz - COL_NAME_MIN));
+          state.prefs.sftpColModified = Math.round(clamp(startDt - dx, COL_DT_MIN, maxDt));
+        } else {
+          const maxSz = Math.min(COL_SZ_MAX, Math.max(COL_SZ_MIN, paneW - COL_DT_MIN - COL_NAME_MIN));
+          const newSz = Math.round(clamp(startSz - dx, COL_SZ_MIN, maxSz));
+          const szDelta = newSz - startSz;
+          const maxDt = Math.min(COL_DT_MAX, Math.max(COL_DT_MIN, paneW - newSz - COL_NAME_MIN));
+          state.prefs.sftpColModified = Math.round(clamp(startDt - szDelta, COL_DT_MIN, maxDt));
+          state.prefs.sftpColSize = newSz;
+        }
+        this.applyColWidths();
+      };
+      const up = () => {
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', up);
+        handle.classList.remove('dragging');
+        document.body.style.cursor = '';
+        savePrefs();
+      };
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+    });
+  }
+
   private renderCols(): void {
-    const col = (key: SortKey, label: string, cls = '') => {
+    const col = (key: SortKey, label: string, cls = '', resize?: 'dt' | 'sz') => {
       const active = this.sort.key === key;
       const b = h('button', { class: cls, title: `Sort by ${label.toLowerCase()}` }, label, active ? icon(this.sort.dir === 1 ? 'chevron-up' : 'chevron-down', 12) : null);
       b.addEventListener('click', () => {
@@ -243,9 +450,138 @@ export class SftpPane {
         this.renderCols();
         this.render();
       });
-      return b;
+      let resizer: HTMLElement | null = null;
+      if (resize) {
+        resizer = h('div', { class: 'col-resizer', title: 'Drag to resize column (double-click to reset)', 'aria-hidden': 'true' });
+        this.attachColResizer(resizer, resize);
+      }
+      return h('div', { class: 'sftp-col' }, resizer, b);
     };
-    this.cols.replaceChildren(col('name', 'Name'), col('mtime', 'Modified'), col('size', 'Size', 'r'));
+    this.cols.replaceChildren(col('name', 'Name'), col('mtime', 'Modified', '', 'dt'), col('size', 'Size', 'r', 'sz'));
+  }
+
+  /** Windows-style rubber-band (marquee) selection by dragging across the file list. */
+  private initMarquee(): void {
+    this.list.addEventListener(
+      'mousedown',
+      (ev) => {
+        if (ev.button !== 0) return;
+        const target = ev.target as HTMLElement;
+        if (target.closest('.sftp-state')) return;
+        const listRect = this.list.getBoundingClientRect();
+        // Ignore clicks on the scrollbar track.
+        if (ev.clientX > listRect.left + this.list.clientWidth || ev.clientY > listRect.top + this.list.clientHeight) return;
+
+        this.list.focus({ preventScroll: true });
+        const startClientX = ev.clientX;
+        const startClientY = ev.clientY;
+        const startX = ev.clientX - listRect.left + this.list.scrollLeft;
+        const startY = ev.clientY - listRect.top + this.list.scrollTop;
+        const clickedRow = target.closest<HTMLElement>('.sftp-row');
+        const additive = ev.ctrlKey || ev.metaKey;
+        const union = ev.shiftKey;
+        const preSelected = new Set(this.selected);
+
+        let curClientX = startClientX;
+        let curClientY = startClientY;
+        let active = false;
+        let marqueeEl: HTMLElement | null = null;
+        let rafId = 0;
+
+        const update = () => {
+          if (!marqueeEl) return;
+          const r = this.list.getBoundingClientRect();
+          const curX = clamp(curClientX - r.left + this.list.scrollLeft, 0, this.list.scrollWidth);
+          const curY = clamp(curClientY - r.top + this.list.scrollTop, 0, this.list.scrollHeight);
+          const left = Math.min(startX, curX);
+          const top = Math.min(startY, curY);
+          const width = Math.abs(curX - startX);
+          const height = Math.abs(curY - startY);
+          marqueeEl.style.left = `${left}px`;
+          marqueeEl.style.top = `${top}px`;
+          marqueeEl.style.width = `${width}px`;
+          marqueeEl.style.height = `${height}px`;
+
+          const hit = new Set<string>();
+          let lastHit: string | null = null;
+          for (const [name, el] of this.rowEls) {
+            const rowTop = el.offsetTop;
+            const rowBottom = rowTop + el.offsetHeight;
+            const rowLeft = el.offsetLeft;
+            const rowRight = rowLeft + el.offsetWidth;
+            if (rowBottom > top && rowTop < top + height && rowRight > left && rowLeft < left + width) {
+              hit.add(name);
+              lastHit = name;
+            }
+          }
+
+          if (additive) {
+            const next = new Set(preSelected);
+            for (const n of hit) {
+              if (!next.delete(n)) next.add(n);
+            }
+            this.selected = next;
+          } else if (union) {
+            this.selected = new Set([...preSelected, ...hit]);
+          } else {
+            this.selected = hit;
+          }
+          if (lastHit) this.anchor = lastHit;
+          this.paintSelection();
+        };
+
+        const autoScroll = () => {
+          if (!active) return;
+          const r = this.list.getBoundingClientRect();
+          const edge = 24;
+          let dy = 0;
+          if (curClientY < r.top + edge) dy = Math.max(-18, (curClientY - (r.top + edge)) * 0.45);
+          else if (curClientY > r.bottom - edge) dy = Math.min(18, (curClientY - (r.bottom - edge)) * 0.45);
+          if (dy !== 0) {
+            const prev = this.list.scrollTop;
+            this.list.scrollTop += dy;
+            if (this.list.scrollTop !== prev) update();
+          }
+          rafId = requestAnimationFrame(autoScroll);
+        };
+
+        const onMove = (me: MouseEvent) => {
+          curClientX = me.clientX;
+          curClientY = me.clientY;
+          if (!active) {
+            if (Math.hypot(curClientX - startClientX, curClientY - startClientY) < 4) return;
+            active = true;
+            this.list.classList.add('marquee-selecting');
+            marqueeEl = h('div', { class: 'sftp-marquee' });
+            this.list.append(marqueeEl);
+            rafId = requestAnimationFrame(autoScroll);
+          }
+          update();
+        };
+
+        const cleanup = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          window.removeEventListener('blur', cleanup);
+          if (rafId) cancelAnimationFrame(rafId);
+          marqueeEl?.remove();
+          this.list.classList.remove('marquee-selecting');
+        };
+
+        const onUp = () => {
+          cleanup();
+          if (!active && !clickedRow && !additive && !union && this.selected.size > 0) {
+            this.selected.clear();
+            this.paintSelection();
+          }
+        };
+
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+        window.addEventListener('blur', cleanup);
+      },
+      true,
+    );
   }
 
   private renderCrumbs(): void {
@@ -299,6 +635,7 @@ export class SftpPane {
     if (rows.length === 0) {
       this.list.replaceChildren(h('div', { class: 'sftp-state' }, icon('folder', 24), this.entries.length ? 'Only hidden items here' : 'This folder is empty', h('span', { class: 'hint' }, 'Drop files or folders here to upload')));
       this.foot.textContent = '0 items';
+      this.updateSearchStatus();
       return;
     }
     const els = rows.map((e) => {
@@ -308,14 +645,17 @@ export class SftpPane {
     });
     this.list.replaceChildren(...els);
     this.paintSelection();
+    this.updateSearchStatus();
   }
 
   private row(e: SftpEntry): HTMLElement {
+    const dateText = fmtDate(e.mtimeMs);
+    const q = this.searchQuery.trim();
     const row = h(
       'div',
       { class: `sftp-row${e.isDir ? ' dir' : ''}`, role: 'option', 'aria-selected': 'false', title: `${e.name}\n${(e.mode & 0o7777).toString(8).padStart(4, '0')}` },
-      h('div', { class: 'nm' }, icon(fileIcon(e), 15), h('span', {}, e.name)),
-      h('div', { class: 'dt' }, fmtDate(e.mtimeMs)),
+      h('div', { class: 'nm' }, ((k) => icon(k.icon, 15, `tone-${k.tone}`))(kindFor(e)), h('span', {}, ...highlightMatches(e.name, q))),
+      h('div', { class: 'dt', title: dateText }, dateText),
       h('div', { class: 'sz' }, e.isDir ? '—' : formatSize(e.size)),
     );
     row.dataset.name = e.name;
@@ -344,6 +684,7 @@ export class SftpPane {
     }
     const n = this.selected.size;
     this.foot.textContent = `${plural(this.visibleRows.length, 'item')}${n ? ` · ${n} selected` : ''}`;
+    this.updateSearchStatus();
   }
 
   private select(e: SftpEntry, ev: MouseEvent | KeyboardEvent): void {
@@ -473,12 +814,19 @@ export class SftpPane {
         if (e.length === 1 && !e[0].isDir) void this.openFile(e[0], 'edit');
         return;
       }
-      case 'c': case 'C': if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey) { ev.preventDefault(); this.copySelection(false); } return;
-      case 'x': case 'X': if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey) { ev.preventDefault(); this.copySelection(true); } return;
-      case 'v': case 'V': if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey) { ev.preventDefault(); void this.paste(); } return;
+      case 'c': case 'C': if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey) { ev.preventDefault(); this.copySelection(false); return; } break;
+      case 'x': case 'X': if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey) { ev.preventDefault(); this.copySelection(true); return; } break;
+      case 'v': case 'V': if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey) { ev.preventDefault(); void this.paste(); return; } break;
       case 'F5': ev.preventDefault(); return void this.load(this.cwd);
-      case 'a': if (ev.ctrlKey) { ev.preventDefault(); this.selectAll(); } return;
-      case 'l': if (ev.ctrlKey) { ev.preventDefault(); this.editPath(); } return;
+      case 'a': case 'A': if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); this.selectAll(); return; } break;
+      case 'f': case 'F': if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); this.openSearch(); return; } break;
+      case 'l': case 'L': if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); this.editPath(); return; } break;
+      case 'Escape': if (this.searchOpen) { ev.preventDefault(); this.closeSearch(true); } return;
+    }
+    // IntelliJ-style type-to-search: typing any printable character opens and filters the file list.
+    if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      ev.preventDefault();
+      this.openSearch(this.searchQuery + ev.key);
     }
   }
 
@@ -538,8 +886,8 @@ export class SftpPane {
 
   /**
    * Pastes into `dir`. Two kinds of clipboard are understood: files copied inside NexTerm (copied or moved on the
-   * servers), and files copied in the computer's own file manager (uploaded). Nothing is overwritten: a clash gets a
-   * new name such as “a (1).txt”.
+   * servers), and files copied in the computer's own file manager (uploaded). When a name already exists in the
+   * destination folder, the user is asked whether to replace it or keep both.
    */
   private paste(dir = this.cwd): Promise<void> {
     return this.guard(async () => {
@@ -550,19 +898,33 @@ export class SftpPane {
       // were copied in the file manager (this asks the operating system and takes about a second).
       if (!clip || (await readFromClipboard()) !== clip.text) {
         const busy = toast('busy', 'Reading the clipboard…');
-        let uploaded: TreeTransferResult | null = null;
+        let prepared: PasteFilesPrepared | null = null;
         try {
-          uploaded = await window.termApi.sftp.pasteFiles(id, dir);
+          prepared = await window.termApi.sftp.preparePasteFiles(id, dir);
         } catch (e) {
           busy.dismiss();
           toast('error', cleanError(e));
           return;
         }
         busy.dismiss();
-        if (uploaded) {
-          fileClip = null; // what was copied inside NexTerm is older than these files
-          toast(uploaded.skipped && uploaded.files + uploaded.folders === 0 ? 'error' : 'success', this.reportTransfer('Uploaded', uploaded));
-          await this.load(this.cwd);
+        if (prepared) {
+          let conflict: PasteConflictMode = 'keep-both';
+          if (prepared.conflicts.length > 0) {
+            const choice = await askPasteConflict(prepared.conflicts);
+            if (!choice) {
+              await window.termApi.sftp.cancelPasteFiles(prepared.token).catch(() => undefined);
+              return;
+            }
+            conflict = choice;
+          }
+          const uploaded = await withResult(
+            () => window.termApi.sftp.commitPasteFiles(prepared.token, conflict),
+            (x) => this.reportTransfer('Uploaded', x),
+          );
+          if (uploaded) {
+            fileClip = null; // what was copied inside NexTerm is older than these files
+            await this.load(this.cwd);
+          }
           return;
         }
       }
@@ -571,8 +933,32 @@ export class SftpPane {
         toast('info', 'Nothing to paste. Copy files in NexTerm, or in your computer’s file manager, first.');
         return;
       }
+      const targetDir = dir.replace(/\/+$/, '') || '/';
+      let conflict: PasteConflictMode = 'keep-both';
+      try {
+        const existing = await window.termApi.sftp.list(id, targetDir);
+        const existingMap = new Map(existing.map((e) => [e.name, e]));
+        const conflicts: PasteConflictItem[] = [];
+        const seen = new Set<string>();
+        for (const p of clip.paths) {
+          // Copying into the same folder always keeps both (cannot overwrite self); moving into the same folder is a no-op.
+          if (clip.connId === id && parentOf(p) === targetDir) continue;
+          const name = baseOf(p);
+          if (!seen.has(name) && existingMap.has(name)) {
+            seen.add(name);
+            conflicts.push({ name, isDir: existingMap.get(name)!.isDir });
+          }
+        }
+        if (conflicts.length > 0) {
+          const choice = await askPasteConflict(conflicts);
+          if (!choice) return;
+          conflict = choice;
+        }
+      } catch {
+        /* if listing fails, let sftp.copy report the error */
+      }
       const r = await withResult(
-        () => window.termApi.sftp.copy(clip.connId, clip.paths, id, dir, clip.cut),
+        () => window.termApi.sftp.copy(clip.connId, clip.paths, id, dir, clip.cut, conflict),
         (x) => (x.files + x.folders === 0 && !x.skipped ? 'Nothing to move: the items are already in this folder.' : this.reportTransfer(clip.cut ? 'Moved' : 'Copied', x)),
       );
       if (clip.cut && r && r.skipped === 0) fileClip = null; // a cut can only be pasted once

@@ -3,9 +3,11 @@ import { icon } from './icons';
 import { cleanError, toast } from './toast';
 import type { IconName } from './icons';
 import { defaultPort, parseQuickTarget } from '../shared/quick';
-import type { AuthMethod, SessionInput, SessionKind, SessionSummary, Settings } from '../shared/types';
+import type { AuthMethod, PasteConflictItem, PasteConflictMode, SessionInput, SessionKind, SessionSummary, Settings } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
 import { state } from './state';
+import { ACCENTS, THEMES } from '../shared/themes';
+import type { ThemeDef } from '../shared/themes';
 import { describeUpdate } from '../shared/update-text';
 import type { UpdateStatus } from '../shared/types';
 
@@ -167,6 +169,38 @@ export function askConfirm(title: string, message: string, confirmLabel = 'Confi
     ok.setAttribute('autofocus', '');
     foot.append(h('span', { class: 'spacer' }), btn('Cancel', '', () => close(false)), ok);
   }, false);
+}
+
+export function askPasteConflict(conflicts: PasteConflictItem[]): Promise<PasteConflictMode | null> {
+  const many = conflicts.length > 1;
+  const one = conflicts[0];
+  const title = many ? `${conflicts.length} Items Already Exist` : one.isDir ? 'Folder Already Exists' : 'File Already Exists';
+  return modal<PasteConflictMode | null>({ title, width: 460 }, ({ body, foot, close }) => {
+    if (!many) {
+      body.append(
+        h('p', { class: 'conflict-msg' }, `“${one.name}” already exists in this folder. How would you like to proceed?`),
+        h('p', { class: 'conflict-hint' }, `Replace overwrites the existing ${one.isDir ? 'folder’s contents' : 'file'}. Keep Both saves the pasted ${one.isDir ? 'folder' : 'file'} with a new name.`),
+      );
+    } else {
+      const shown = conflicts.slice(0, 5);
+      const rest = conflicts.length - shown.length;
+      const list = h(
+        'ul',
+        { class: 'conflict-list' },
+        ...shown.map((c) => h('li', {}, icon(c.isDir ? 'folder' : 'file', 14), h('span', {}, c.name))),
+        rest > 0 ? h('li', { class: 'more' }, `… and ${rest} more`) : null,
+      );
+      body.append(
+        h('p', { class: 'conflict-msg' }, `${conflicts.length} items already exist in this folder. How would you like to proceed?`),
+        list,
+        h('p', { class: 'conflict-hint' }, 'Replace All overwrites the existing items. Keep Both saves the pasted items with new names.'),
+      );
+    }
+    const keepBoth = btn('Keep Both', 'primary', () => close('keep-both'));
+    keepBoth.setAttribute('autofocus', '');
+    const replace = btn(many ? 'Replace All' : 'Replace', 'danger-solid', () => close('replace'));
+    foot.append(h('span', { class: 'spacer' }), btn('Cancel', '', () => close(null)), keepBoth, replace);
+  }, null);
 }
 
 export function askSecret(opts: { title: string; message: string; confirmLabel?: string; remember?: string }): Promise<{ value: string; remember: boolean } | null> {
@@ -390,6 +424,45 @@ const UI_FONT_CHOICES: { value: string; label: string }[] = [
   { value: 'JetBrains Mono', label: 'JetBrains Mono (monospace)' },
 ];
 
+function themePicker(initial: string, onChange: (v: string) => void): { el: HTMLElement; set: (v: string) => void } {
+  let cur = initial;
+  const el = h('div', { role: 'radiogroup', 'aria-label': 'Theme', style: 'display:grid;gap:8px' });
+  const cards: HTMLButtonElement[] = [];
+  const paint = () => cards.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.v === cur)));
+  const card = (id: string, label: string, bg: string, side: string, dots: string[]) => {
+    const b = h('button', { type: 'button', class: 'theme-card', role: 'radio', 'data-v': id, title: label },
+      h('span', { class: 'swatch', style: 'background:' + bg }, h('span', { class: 'sb', style: 'background:' + side }), h('span', { class: 'tm' }, ...dots.map((c) => h('i', { style: 'background:' + c })))),
+      h('span', { class: 'lbl' }, label));
+    b.addEventListener('click', () => { cur = id; paint(); onChange(id); });
+    cards.push(b);
+    return b;
+  };
+  const dotsOf = (t: ThemeDef) => [t.term.red, t.term.green, t.term.yellow, t.term.blue, t.term.magenta, t.term.cyan];
+  el.append(h('div', { class: 'theme-grid' }, card('system', 'System', 'linear-gradient(90deg,#14151a 50%,#fbfbfc 50%)', '#17181b', ['#4d8bff', '#3fb27f'])));
+  for (const kind of ['dark', 'light'] as const) {
+    el.append(h('div', { class: 'theme-group' }, kind === 'dark' ? 'Dark' : 'Light'), h('div', { class: 'theme-grid' },
+      ...THEMES.filter((t) => t.kind === kind).map((t) => card(t.id, t.label, t.term.background, t.ui?.sidebar ?? (kind === 'dark' ? '#1b1c20' : '#f4f5f8'), dotsOf(t)))));
+  }
+  paint();
+  return { el, set: (v) => { cur = v; paint(); } };
+}
+
+function accentPicker(initial: string, onChange: (v: string) => void): { el: HTMLElement; set: (v: string) => void } {
+  let cur = initial;
+  const el = h('div', { class: 'accent-row', role: 'radiogroup', 'aria-label': 'Accent colour' });
+  const dots: HTMLButtonElement[] = [];
+  const paint = () => dots.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.v === cur)));
+  const dot = (id: string, label: string, bg: string | null) => {
+    const b = h('button', { type: 'button', class: bg ? 'accent-dot' : 'accent-dot auto', role: 'radio', 'data-v': id, title: label, 'aria-label': label, style: bg ? 'background:' + bg : '' });
+    b.addEventListener('click', () => { cur = id; paint(); onChange(id); });
+    dots.push(b);
+    return b;
+  };
+  el.append(dot('theme', 'Theme default', null), ...ACCENTS.map((a) => dot(a.id, a.label, a.dark)));
+  paint();
+  return { el, set: (v) => { cur = v; paint(); } };
+}
+
 export function settingsDialog(cur: Settings, apply: (patch: Partial<Settings>) => Promise<Settings>): Promise<void> {
   return modal<void>({ title: 'Settings', width: 520 }, ({ body, foot, close }) => {
     let s = { ...cur };
@@ -404,7 +477,9 @@ export function settingsDialog(cur: Settings, apply: (patch: Partial<Settings>) 
     const row = (title: string, desc: string, control: HTMLElement) =>
       h('div', { class: 'setting' }, h('div', { class: 'txt' }, h('div', { class: 't' }, title), desc ? h('div', { class: 'd' }, desc) : null), control);
 
-    const theme = segmented<Settings['theme']>([{ value: 'system', label: 'System', icon: 'monitor' }, { value: 'light', label: 'Light', icon: 'sun' }, { value: 'dark', label: 'Dark', icon: 'moon' }], s.theme, (v) => void set({ theme: v }));
+    const themePick = themePicker(s.theme, (v) => void set({ theme: v }));
+    const accentPick = accentPicker(s.accent, (v) => void set({ accent: v }));
+    const fileIcons = segmented<Settings['fileIcons']>([{ value: 'detailed', label: 'Colourful' }, { value: 'simple', label: 'Simple' }], s.fileIcons, (v) => void set({ fileIcons: v }));
     const uiFonts = UI_FONT_CHOICES.some((f) => f.value === s.uiFontFamily) ? UI_FONT_CHOICES : [{ value: s.uiFontFamily, label: s.uiFontFamily }, ...UI_FONT_CHOICES];
     const uiFont = h('select', { class: 'input', 'aria-label': 'Interface font' }, ...uiFonts.map((f) => h('option', { value: f.value, selected: f.value === s.uiFontFamily }, f.label)));
     uiFont.addEventListener('change', () => void set({ uiFontFamily: uiFont.value }));
@@ -486,7 +561,7 @@ export function settingsDialog(cur: Settings, apply: (patch: Partial<Settings>) 
     updatePreview();
 
     body.append(
-      h('div', { class: 'section' }, h('div', { class: 'section-title' }, 'Appearance'), row('Theme', 'Follows the operating system by default.', theme.el), row('Interface font', 'Menus, sidebar, dialogs and the file browser. The terminal has its own font below.', uiFont), row('Interface font size', 'In pixels (10 to 20).', uiSize)),
+      h('div', { class: 'section' }, h('div', { class: 'section-title' }, 'Appearance'), h('div', { class: 'setting stack' }, h('div', { class: 'txt' }, h('div', { class: 't' }, 'Theme'), h('div', { class: 'd' }, 'System follows the light or dark setting of your operating system.')), themePick.el), h('div', { class: 'setting stack' }, h('div', { class: 'txt' }, h('div', { class: 't' }, 'Accent colour'), h('div', { class: 'd' }, 'Buttons, selections and highlights. “Theme” uses the colour that belongs to the chosen theme.')), accentPick.el), row('File and folder icons', 'Colourful icons depend on the name: .git, src, logs, .ssh, Dockerfile, .json, .sh and many more. Takes effect when a folder is reloaded.', fileIcons.el), row('Interface font', 'Menus, sidebar, dialogs and the file browser. The terminal has its own font below.', uiFont), row('Interface font size', 'In pixels (10 to 20).', uiSize)),
       h('div', { class: 'section' },
         h('div', { class: 'section-title' }, 'Terminal'),
         row('Font', '', font), row('Font size', 'Also Ctrl + / Ctrl − in a terminal.', size),
@@ -512,7 +587,7 @@ export function settingsDialog(cur: Settings, apply: (patch: Partial<Settings>) 
     foot.append(
       btn('Reset to defaults', 'ghost', async () => {
         await set({ ...DEFAULT_SETTINGS });
-        theme.set(s.theme); font.value = s.fontFamily; size.value = String(s.fontSize); cursor.set(s.cursorStyle); blink.setAttribute('aria-checked', String(s.cursorBlink)); scroll.value = String(s.scrollback); monitorOn.setAttribute('aria-checked', String(s.monitor)); every.value = String(s.monitorInterval); uiFont.value = s.uiFontFamily; uiSize.value = String(s.uiFontSize);
+        themePick.set(s.theme); accentPick.set(s.accent); fileIcons.set(s.fileIcons); font.value = s.fontFamily; size.value = String(s.fontSize); cursor.set(s.cursorStyle); blink.setAttribute('aria-checked', String(s.cursorBlink)); scroll.value = String(s.scrollback); monitorOn.setAttribute('aria-checked', String(s.monitor)); every.value = String(s.monitorInterval); uiFont.value = s.uiFontFamily; uiSize.value = String(s.uiFontSize);
         await window.termApi.clearEditor();
         showEditor('');
         autoUpdate.setAttribute('aria-checked', String(s.autoUpdate));

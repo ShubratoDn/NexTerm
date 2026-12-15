@@ -1,29 +1,21 @@
 import type { ITheme } from '@xterm/xterm';
 import type { Settings } from '../shared/types';
 import { filesFontSize } from '../shared/zoom';
+import { THEME_VAR_NAMES, accentColor, accentVars, themeFor, themeVars, titleBarColors } from '../shared/themes';
+import type { ThemeDef, ThemeKind } from '../shared/themes';
 
-export type Resolved = 'dark' | 'light';
+export type Resolved = ThemeKind;
 
-export function resolveTheme(pref: Settings['theme']): Resolved {
-  if (pref !== 'system') return pref;
-  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+/** The theme in effect for a setting ("system" follows the operating system). */
+export function currentTheme(pref: Settings['theme']): ThemeDef {
+  return themeFor(pref, window.matchMedia('(prefers-color-scheme: light)').matches);
 }
 
-const DARK: ITheme = {
-  background: '#14151a', foreground: '#d7dae0', cursor: '#d7dae0', cursorAccent: '#14151a', selectionBackground: '#3a4a6e',
-  black: '#1d1f27', red: '#e06c75', green: '#7fc57a', yellow: '#e5c07b', blue: '#61afef', magenta: '#c678dd', cyan: '#56b6c2', white: '#abb2bf',
-  brightBlack: '#5c6370', brightRed: '#ef7b85', brightGreen: '#98d68f', brightYellow: '#f0d08a', brightBlue: '#7bbcf5', brightMagenta: '#d68ae8', brightCyan: '#6ac6d1', brightWhite: '#e6e9ef',
-};
+export function resolveTheme(pref: Settings['theme']): Resolved {
+  return currentTheme(pref).kind;
+}
 
-const LIGHT: ITheme = {
-  background: '#fbfbfc', foreground: '#24292f', cursor: '#24292f', cursorAccent: '#fbfbfc', selectionBackground: '#b6d0ff',
-  black: '#24292f', red: '#cf222e', green: '#1a7f37', yellow: '#9a6700', blue: '#0969da', magenta: '#8250df', cyan: '#1b7c83', white: '#6e7781',
-  brightBlack: '#57606a', brightRed: '#a40e26', brightGreen: '#2da44e', brightYellow: '#bf8700', brightBlue: '#218bff', brightMagenta: '#a475f9', brightCyan: '#3192aa', brightWhite: '#8c959f',
-};
-
-export const termTheme = (r: Resolved): ITheme => (r === 'dark' ? DARK : LIGHT);
-
-const TITLEBAR = { dark: ['#17181b', '#e3e5e9'], light: ['#eceef2', '#1c1e23'] } as const;
+export const termTheme = (pref: Settings['theme']): ITheme => ({ ...currentTheme(pref).term });
 
 export function fontStack(name: string): string {
   const clean = name.replace(/["\\]/g, '');
@@ -45,11 +37,29 @@ export function applyUiFont(s: Pick<Settings, 'uiFontFamily' | 'uiFontSize' | 'f
   root.setProperty('--files-fs', `${filesFontSize(s.uiFontSize, s.filesFontOffset ?? 0)}px`);
 }
 
-export function applyTheme(pref: Settings['theme']): Resolved {
-  const r = resolveTheme(pref);
-  document.documentElement.dataset.theme = r;
-  document.documentElement.dataset.platform = window.termApi.platform;
-  const [bg, fg] = TITLEBAR[r];
+/** Applies the colour theme and accent colour to the interface. The terminal colours are applied by the workspace. */
+export function applyTheme(pref: Settings['theme'], accent: Settings['accent'] = 'theme'): Resolved {
+  const t = currentTheme(pref);
+  const root = document.documentElement;
+  root.dataset.theme = t.kind; // styles.css holds the built-in dark and light colours under this attribute
+  root.dataset.themeId = t.id;
+  root.dataset.platform = window.termApi.platform;
+  for (const n of THEME_VAR_NAMES) root.style.removeProperty(n);
+  const vars = themeVars(t);
+  const own = accentColor(accent, t.kind);
+  if (own) Object.assign(vars, accentVars(own, t.kind));
+  for (const [n, v] of Object.entries(vars)) root.style.setProperty(n, v);
+  // Colours of the file icons come from the theme's terminal palette, so every theme looks coherent.
+  const p = t.term;
+  const set = (n: string, v: string) => root.style.setProperty(`--ic-${n}`, v);
+  set('red', p.red);
+  set('yellow', p.yellow);
+  set('green', p.green);
+  set('cyan', p.cyan);
+  set('blue', p.blue);
+  set('magenta', p.magenta);
+  set('orange', `color-mix(in srgb, ${p.red} 45%, ${p.yellow})`);
+  const [bg, fg] = titleBarColors(t);
   window.termApi.setTitleBar(bg, fg);
-  return r;
+  return t.kind;
 }

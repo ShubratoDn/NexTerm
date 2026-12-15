@@ -74,8 +74,10 @@ const api: TermApi = {
 
   sftp: {
     edit: (id, p, mode) => ipcRenderer.invoke('sftp:edit', id, p, mode),
-    pasteFiles: (id, dir) => ipcRenderer.invoke('sftp:pasteFiles', id, dir),
-    copy: (from, paths, to, dir, move) => ipcRenderer.invoke('sftp:copy', from, paths, to, dir, move),
+    preparePasteFiles: (id, dir) => ipcRenderer.invoke('sftp:preparePasteFiles', id, dir),
+    commitPasteFiles: (token, conflict) => ipcRenderer.invoke('sftp:commitPasteFiles', token, conflict),
+    cancelPasteFiles: (token) => ipcRenderer.invoke('sftp:cancelPasteFiles', token),
+    copy: (from, paths, to, dir, move, conflict) => ipcRenderer.invoke('sftp:copy', from, paths, to, dir, move, conflict),
     realpath: (id, p) => ipcRenderer.invoke('sftp:realpath', id, p),
     list: (id, p) => ipcRenderer.invoke('sftp:list', id, p),
     download: (id, p) => ipcRenderer.invoke('sftp:download', id, p),

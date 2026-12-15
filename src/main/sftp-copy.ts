@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { SFTPWrapper } from 'ssh2';
-import type { TreeTransferResult } from '../shared/types';
+import type { PasteConflictMode, TreeTransferResult } from '../shared/types';
 import { isInside } from './edit-core';
 import { isProtectedPath, walkTree } from './sftp-tree';
 import type { WalkResult } from './sftp-tree';
@@ -27,20 +27,21 @@ const rename = (s: SFTPWrapper, from: string, to: string) =>
 
 const parentOf = (p: string) => path.posix.dirname(p.replace(/\/+$/, '')) || '/';
 
-/** Copies one file by streaming it from one SFTP connection to another (or the same one). Never overwrites. */
-function copyFile(from: SFTPWrapper, fromPath: string, to: SFTPWrapper, toPath: string, mode: number, prog?: Progress): Promise<void> {
+/** Copies one file by streaming it from one SFTP connection to another (or the same one). */
+function copyFile(from: SFTPWrapper, fromPath: string, to: SFTPWrapper, toPath: string, mode: number, prog?: Progress, overwrite = false): Promise<void> {
   return new Promise((resolve, reject) => {
     prog?.file(path.posix.basename(fromPath));
     const rs = from.createReadStream(fromPath);
-    const ws = to.createWriteStream(toPath, { flags: 'wx', mode: mode & 0o777 });
+    const ws = to.createWriteStream(toPath, { flags: overwrite ? 'w' : 'wx', mode: mode & 0o777 });
     let failed = false;
     const fail = (e: Error) => {
       if (failed) return;
       failed = true;
       rs.destroy();
       ws.destroy();
-      // Do not leave half a file behind.
-      to.unlink(toPath, () => reject(e));
+      // Do not leave half a new file behind.
+      if (!overwrite) to.unlink(toPath, () => reject(e));
+      else reject(e);
     };
     rs.on('error', fail);
     ws.on('error', fail);
@@ -59,6 +60,8 @@ export interface CopyOptions {
   move: boolean;
   /** Both sides are the same connection, so a move can be a rename. */
   sameConn: boolean;
+  /** How to handle name conflicts in the destination folder. Defaults to 'keep-both'. */
+  conflict?: PasteConflictMode;
 }
 
 /** Sizes of everything a copy will move, so the progress bar knows its total. */
@@ -130,11 +133,15 @@ export async function copyItems(
       throw new Error(`Cannot ${opts.move ? 'move' : 'copy'} “${it.name}” into itself.`);
     }
   }
-  const existing = new Set((await sftpOps.list(dst, targetDir)).map((e) => e.name));
-  const claim = (name: string) => {
-    const unique = uniqueName(name, (c) => existing.has(c));
-    existing.add(unique);
-    return unique;
+  const existingList = await sftpOps.list(dst, targetDir);
+  const existingMap = new Map(existingList.map((e) => [e.name, e]));
+  const existing = new Set(existingMap.keys());
+  const resolveTarget = (it: Source) => {
+    const sameFolder = opts.sameConn && parentOf(it.path) === targetDir;
+    if (!sameFolder && opts.conflict === 'replace' && existingMap.has(it.name)) {
+      return { name: it.name, replacing: true, existingIsDir: existingMap.get(it.name)!.isDir };
+    }
+    return { name: uniqueName(it.name, (c) => existing.has(c)), replacing: false, existingIsDir: false };
   };
 
   // A move inside the same folder changes nothing; anything else on one connection is a plain rename.
@@ -142,13 +149,28 @@ export async function copyItems(
   for (const it of items) {
     if (opts.move && opts.sameConn) {
       if (parentOf(it.path) === targetDir) continue;
-      try {
-        await rename(src, it.path, joinRemote(targetDir, claim(it.name)));
-        if (it.isDir) out.folders++;
-        else out.files++;
-        continue;
-      } catch {
-        /* for example across file systems: fall back to copying, then deleting */
+      const target = resolveTarget(it);
+      const destPath = joinRemote(targetDir, target.name);
+      if (!target.replacing) {
+        try {
+          await rename(src, it.path, destPath);
+          existing.add(target.name);
+          if (it.isDir) out.folders++;
+          else out.files++;
+          continue;
+        } catch {
+          /* for example across file systems: fall back to copying, then deleting */
+        }
+      } else if (!it.isDir && !target.existingIsDir) {
+        try {
+          await sftpOps.unlink(dst, destPath);
+          await rename(src, it.path, destPath);
+          existing.add(target.name);
+          out.files++;
+          continue;
+        } catch {
+          /* fall back to copying, then deleting */
+        }
       }
     }
     toCopy.push(it);
@@ -161,23 +183,31 @@ export async function copyItems(
   for (const it of toCopy) {
     const skippedBefore = out.skipped;
     try {
-      const top = joinRemote(targetDir, claim(it.name));
+      const target = resolveTarget(it);
+      existing.add(target.name);
+      const top = joinRemote(targetDir, target.name);
       if (!it.isDir) {
-        await copyFile(src, it.path, dst, top, it.mode, prog);
+        if (target.replacing && target.existingIsDir) throw new Error(`Cannot replace folder “${it.name}” with a file.`);
+        await copyFile(src, it.path, dst, top, it.mode, prog, target.replacing);
         out.files++;
       } else {
-        await sftpOps.mkdir(dst, top);
-        out.folders++;
+        if (target.replacing && !target.existingIsDir) throw new Error(`Cannot replace file “${it.name}” with a folder.`);
+        if (!target.replacing) {
+          await sftpOps.mkdir(dst, top);
+          out.folders++;
+        }
         const walk = plan.walks.get(it.path)!;
         out.skipped += walk.invalid;
         if (walk.truncated) throw new Error('The folder is very large; it was not copied completely.');
         // Parents are created before their children.
         const dirs = walk.items.filter((w) => w.entry.isDir && !w.entry.isLink).sort((a, b) => a.rel.split('/').length - b.rel.split('/').length);
         for (const d of dirs) {
+          const sub = joinRemote(top, ...d.rel.split('/'));
           try {
-            await sftpOps.mkdir(dst, joinRemote(top, ...d.rel.split('/')));
+            await sftpOps.mkdir(dst, sub);
             out.folders++;
           } catch (e) {
+            if (target.replacing && (await sftpOps.isDir(dst, sub).catch(() => false))) continue;
             note(e);
           }
         }
@@ -188,7 +218,7 @@ export async function copyItems(
             continue;
           }
           try {
-            await copyFile(src, w.path, dst, joinRemote(top, ...w.rel.split('/')), w.entry.mode, prog);
+            await copyFile(src, w.path, dst, joinRemote(top, ...w.rel.split('/')), w.entry.mode, prog, target.replacing);
             out.files++;
           } catch (e) {
             note(e);
