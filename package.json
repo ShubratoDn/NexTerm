@@ -1,7 +1,7 @@
 {
   "name": "nexterm",
   "productName": "NexTerm",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A fast, secure terminal workspace: SSH with an SFTP file browser, Telnet, serial and local shells in one tabbed window.",
   "keywords": [
     "ssh",

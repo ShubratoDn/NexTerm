@@ -4,6 +4,18 @@ All notable changes to NexTerm are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
+### Added
+- **Paste conflict dialog**: pasting a file or folder whose name already exists (from NexTerm or from Windows Explorer / a Linux file manager) now asks whether to **Replace** (or **Replace All**) or **Keep Both**, with a preview list when multiple items clash
+- **Modified date and time**: the file browser now shows both date and time in the Modified column, with a full timestamp tooltip on hover
+- **Resizable file browser columns**: drag the dividers between Name, Modified and Size to adjust column widths (saved across sessions; double-click a divider to reset)
+- **Drag-to-select (marquee selection)** in the file browser: click and drag over files to select them like in Windows Explorer, with edge auto-scrolling and `Ctrl` / `Shift` modifier support
+- **Type-to-search in the file browser**: start typing in the file list (or press `Ctrl+F` / click the search icon) to highlight matching text inline without hiding other files, and use `ArrowUp` / `ArrowDown` to jump between matches
+
+### Changed
+- Moved the sidebar toggle button from the top-left title bar to the right side of the session toolbar (next to the file browser and terminal search buttons)
+
 ## [1.0.0] - 2026-11-15
 
 ### Added
